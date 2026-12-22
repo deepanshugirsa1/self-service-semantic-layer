@@ -1,7 +1,173 @@
 version: 2
+
 models:
+  - name: stg_customers
+    description: One row per customer, with the internal-account flag every revenue metric filters on.
+    columns:
+      - name: customer_id
+        tests: [not_null, unique]
+      - name: signup_date
+        tests: [not_null]
+      - name: is_internal
+        tests: [not_null]
+
+  - name: stg_subscription_events
+    description: One row per subscription event. mrr_after is the MRR in force after the event.
+    columns:
+      - name: event_id
+        tests: [not_null, unique]
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+      - name: event_type
+        tests:
+          - accepted_values:
+              values: [activate, upgrade, downgrade, cancel, reactivate]
+      - name: mrr_after
+        tests: [not_null]
+
+  - name: int_customer_daily
+    description: Daily subscription state per customer, expanded from sparse events.
+    columns:
+      - name: date_day
+        tests: [not_null]
+      - name: customer_id
+        tests: [not_null]
+      - name: mrr
+        tests: [not_null]
+
+  - name: int_mrr_movements
+    description: One movement classification per customer-day.
+    columns:
+      - name: movement
+        tests:
+          - not_null
+          - accepted_values:
+              values: [new, reactivation, churn, expansion, contraction, none]
+
+  - name: mart_mrr_daily
+    description: Daily recurring revenue, active customers and ARPU.
+    config:
+      meta:
+        metrics: [mrr, arr, active_customers, arpu]
+    columns:
+      - name: date_day
+        tests: [not_null, unique]
+      - name: mrr
+        tests: [not_null]
+      - name: active_customers
+        tests: [not_null]
+
   - name: mart_kpi_daily
-    description: Unified KPI mart for self-service reporting
+    description: Daily KPIs at plan grain, including each plan's share of MRR.
+    config:
+      meta:
+        metrics: [plan_mix_share, mrr, active_customers, arpu]
     columns:
       - name: plan
+        tests:
+          - not_null
+          - accepted_values:
+              values: [starter, team, business, enterprise]
+      - name: total_mrr
         tests: [not_null]
+
+  - name: mart_mrr_movement_monthly
+    description: Monthly MRR waterfall with gross churn and net revenue retention.
+    config:
+      meta:
+        metrics:
+          - new_mrr
+          - expansion_mrr
+          - contraction_mrr
+          - churned_mrr
+          - reactivation_mrr
+          - gross_mrr_churn_rate
+          - net_revenue_retention
+    columns:
+      - name: date_month
+        tests: [not_null, unique]
+      - name: opening_mrr
+        tests: [not_null]
+
+  - name: mart_retention_cohort
+    description: Day-30 logo retention by signup cohort, immature cohorts excluded.
+    config:
+      meta:
+        metrics: [logo_retention_d30]
+    columns:
+      - name: cohort_month
+        tests: [not_null, unique]
+      - name: logo_retention_d30
+        tests:
+          - not_null
+
+unit_tests:
+  - name: downgrade_to_zero_is_churn_not_contraction
+    description: >-
+      The registry says a decrease that lands on zero is churn. If this is ever
+      classified as contraction the customer stays in the active base and the
+      waterfall stops tying to the change in MRR.
+    model: int_mrr_movements
+    given:
+      - input: ref('int_customer_daily')
+        rows:
+          - {date_day: "2026-01-01", customer_id: "c1", is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "team",    mrr: 199.0, is_active: true}
+          - {date_day: "2026-01-02", customer_id: "c1", is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "starter", mrr: 0.0,   is_active: false}
+    expect:
+      rows:
+        - {date_day: "2026-01-01", customer_id: "c1", movement: "new",   mrr_delta: 199.0}
+        - {date_day: "2026-01-02", customer_id: "c1", movement: "churn", mrr_delta: -199.0}
+
+  - name: return_after_a_gap_is_reactivation_not_new
+    description: >-
+      "new" is first-ever activation. A returning customer counted as new
+      inflates new business and hides a retention problem.
+    model: int_mrr_movements
+    given:
+      - input: ref('int_customer_daily')
+        rows:
+          - {date_day: "2026-01-01", customer_id: "c2", is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "team", mrr: 199.0, is_active: true}
+          - {date_day: "2026-01-02", customer_id: "c2", is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "team", mrr: 0.0,   is_active: false}
+          - {date_day: "2026-01-03", customer_id: "c2", is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "team", mrr: 199.0, is_active: true}
+    expect:
+      rows:
+        - {date_day: "2026-01-01", customer_id: "c2", movement: "new",          mrr_delta: 199.0}
+        - {date_day: "2026-01-02", customer_id: "c2", movement: "churn",        mrr_delta: -199.0}
+        - {date_day: "2026-01-03", customer_id: "c2", movement: "reactivation", mrr_delta: 199.0}
+
+  - name: internal_accounts_are_excluded_from_revenue
+    description: >-
+      Every active metric declares `excludes_internal_accounts`. This asserts the
+      filter is actually in the mart and not just in the documentation.
+    model: mart_mrr_daily
+    given:
+      - input: ref('int_customer_daily')
+        rows:
+          - {date_day: "2026-01-01", customer_id: "real",     is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "team",       mrr: 200.0,  is_active: true}
+          - {date_day: "2026-01-01", customer_id: "staff",    is_internal: true,  signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "enterprise", mrr: 1800.0, is_active: true}
+          - {date_day: "2026-01-01", customer_id: "cancelled", is_internal: false, signup_date: "2025-12-01", signup_month: "2025-12-01", region: "NA", plan: "team",      mrr: 0.0,    is_active: false}
+    expect:
+      rows:
+        - {date_day: "2026-01-01", mrr: 200.0, arr: 2400.0, active_customers: 1, arpu: 200.0}
+
+  - name: immature_cohorts_are_excluded_from_retention
+    description: >-
+      A cohort that has not yet had thirty days to retain is excluded rather than
+      reported as zero, which is what makes the last point of a retention chart lie.
+    model: mart_retention_cohort
+    given:
+      - input: ref('stg_customers')
+        rows:
+          - {customer_id: "old",   signup_date: "2026-01-01", signup_month: "2026-01-01", region: "NA", is_internal: false}
+          - {customer_id: "fresh", signup_date: "2026-02-20", signup_month: "2026-02-01", region: "NA", is_internal: false}
+      - input: ref('int_customer_daily')
+        rows:
+          - {date_day: "2026-01-31", customer_id: "old",   is_internal: false, signup_date: "2026-01-01", signup_month: "2026-01-01", region: "NA", plan: "team", mrr: 199.0, is_active: true}
+          - {date_day: "2026-02-28", customer_id: "fresh", is_internal: false, signup_date: "2026-02-20", signup_month: "2026-02-01", region: "NA", plan: "team", mrr: 199.0, is_active: true}
+    expect:
+      rows:
+        - {cohort_month: "2026-01-01", cohort_customers: 1, retained_customers: 1, logo_retention_d30: 1.0}

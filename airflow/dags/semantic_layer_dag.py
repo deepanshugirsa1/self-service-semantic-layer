@@ -1,8 +1,8 @@
-"""Airflow DAG for the self-serve semantic layer.
+"""Airflow DAG for the governed semantic layer.
 
-Daily pipeline: generate -> build marts -> enforce contracts -> publish
-observability report (freshness + quality). Retries and a freshness SLA make
-reliability enforceable, not aspirational.
+Daily pipeline: generate -> dbt build -> enforce the metric contract -> publish
+the observability report. Retries and a freshness SLA make reliability
+enforceable rather than aspirational.
 
 The `airflow` import is guarded so the module also imports cleanly in CI /
 local environments without a scheduler installed; the task callables live in
@@ -19,9 +19,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from pipeline.tasks import (  # noqa: E402
-    build_marts,
     build_observability_report,
-    enforce_contracts,
+    dbt_build,
+    enforce_metric_contract,
     generate_data,
 )
 
@@ -46,12 +46,14 @@ try:
         tags=["semantic-layer", "data-quality", "observability"],
     ) as dag:
         t_generate = PythonOperator(task_id="generate_data", python_callable=generate_data)
-        t_marts = PythonOperator(task_id="build_marts", python_callable=build_marts)
-        t_contracts = PythonOperator(task_id="enforce_contracts", python_callable=enforce_contracts)
+        t_build = PythonOperator(task_id="dbt_build", python_callable=dbt_build)
+        t_contract = PythonOperator(
+            task_id="enforce_metric_contract", python_callable=enforce_metric_contract
+        )
         t_observability = PythonOperator(
             task_id="publish_observability", python_callable=build_observability_report
         )
 
-        t_generate >> t_marts >> t_contracts >> t_observability
+        t_generate >> t_build >> t_contract >> t_observability
 except ImportError:  # airflow not installed (CI / local) — tasks still importable
     dag = None

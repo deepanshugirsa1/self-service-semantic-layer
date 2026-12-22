@@ -14,3 +14,6 @@ logs/
 *.parquet
 data/raw/*.csv
 !data/raw/.gitkeep
+.dbt_state/
+run_health.md
+.user.yml

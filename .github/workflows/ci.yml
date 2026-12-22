@@ -1,0 +1,125 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  DBT_PROFILES_DIR: ${{ github.workspace }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # main: build everything, then publish the manifest so pull requests have a
+  # production state to compare against and defer to.
+  # ---------------------------------------------------------------------------
+  build-main:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Unit test the gate itself
+        run: python -m pytest tests -q
+
+      - name: Metric registry and mart audit
+        run: python -m tools.metric_contract validate && python -m tools.metric_contract audit-marts
+
+      - name: Generate sources
+        run: python data/generate_data.py
+
+      - name: dbt build (full)
+        run: dbt build --target ci
+
+      - name: Run health summary
+        if: always()
+        run: python -m tools.run_health --out run_health.md && cat run_health.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish manifest as production state
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-manifest
+          path: target/manifest.json
+          retention-days: 30
+
+      - name: Cache manifest for pull requests
+        uses: actions/cache/save@v4
+        with:
+          path: target/manifest.json
+          key: dbt-manifest-${{ github.sha }}
+
+  # ---------------------------------------------------------------------------
+  # pull request: build only what changed, defer the rest to production state,
+  # and refuse any change that moves a metric's meaning without saying so.
+  # ---------------------------------------------------------------------------
+  pull-request:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the contract diff needs the base commit
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Unit test the gate itself
+        run: python -m pytest tests -q
+
+      # The gate that matters. Changing a metric's grain, aggregation,
+      # expression or filters changes a number someone has already reported,
+      # so it needs a version bump and a changelog line.
+      - name: Metric contract
+        run: |
+          python -m tools.metric_contract validate
+          python -m tools.metric_contract audit-marts
+          python -m tools.metric_contract diff --base "origin/${{ github.base_ref }}"
+
+      - name: Restore production manifest
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: target/manifest.json
+          key: dbt-manifest-never-matches
+          restore-keys: dbt-manifest-
+
+      - name: Stage production state
+        run: |
+          mkdir -p .dbt_state
+          if [ -f target/manifest.json ]; then
+            mv target/manifest.json .dbt_state/manifest.json
+            echo "SLIM=1" >> "$GITHUB_ENV"
+          else
+            echo "No production manifest cached yet; this run builds everything."
+            echo "SLIM=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Generate sources
+        run: python data/generate_data.py
+
+      # Every pull request builds into its own schema, so two open PRs cannot
+      # write over each other's tables.
+      - name: dbt build (slim where possible)
+        env:
+          DBT_SCHEMA: pr_${{ github.event.pull_request.number }}
+        run: |
+          if [ "$SLIM" = "1" ]; then
+            dbt build --target ci \
+              --select state:modified+ \
+              --defer --favor-state \
+              --state .dbt_state
+          else
+            dbt build --target ci
+          fi
+
+      - name: Run health summary
+        if: always()
+        run: python -m tools.run_health --out run_health.md && cat run_health.md >> "$GITHUB_STEP_SUMMARY"

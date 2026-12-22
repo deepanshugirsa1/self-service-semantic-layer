@@ -1,4 +1,23 @@
 name: self_service_semantic_layer
-version: 1.0.0
+version: 2.0.0
+config-version: 2
 profile: semantic_layer
+
 model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["dbt_tests"]
+target-path: "target"
+
+vars:
+  raw_dir: "data/raw"
+  spine_start: "2025-10-01"
+  spine_end: "2026-12-01"
+
+models:
+  self_service_semantic_layer:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: table
+    marts:
+      +materialized: table

@@ -1,6 +1,14 @@
 {
-  "dataset": "subscriptions",
-  "rows": 300,
-  "loaded_at": "2026-09-19T00:01:00.715797+00:00",
-  "source": "generate_data.py"
+  "loaded_at": "2026-12-22T06:04:56.645184+00:00",
+  "seed": 42,
+  "start_date": "2025-10-01",
+  "end_date": "2026-11-30",
+  "customers": 2000,
+  "events": 5417,
+  "planted": {
+    "internal": 52,
+    "downgrade_to_zero": 205,
+    "reactivation": 548,
+    "immature_cohort": 141
+  }
 }

@@ -1,69 +1,70 @@
 {
-  "generated_at": "2026-09-19T00:01:00.921156+00:00",
+  "generated_at": "2026-12-22T06:05:02.439160+00:00",
   "dataset": {
     "name": "subscriptions",
-    "rows": 300,
+    "rows": 430773,
     "columns": [
-      "user_id",
+      "date_day",
+      "customer_id",
       "plan",
       "mrr",
-      "region",
-      "signup_date",
       "is_active"
     ]
   },
   "freshness": {
-    "loaded_at": "2026-09-19T00:01:00.715797+00:00",
-    "age_hours": 0.0,
+    "loaded_at": "2026-12-22T06:04:56.645184+00:00",
+    "age_hours": 0.002,
     "sla_hours": 6.0,
     "status": "PASS"
   },
   "quality": {
     "pass_rate": 1.0,
-    "passed": 8,
+    "passed": 4,
     "failed": 0,
     "checks": [
       {
-        "check": "column_present:user_id",
+        "check": "metric registry complete",
         "passed": true
       },
       {
-        "check": "not_null:user_id",
-        "passed": true,
-        "violations": 0
-      },
-      {
-        "check": "column_present:plan",
+        "check": "marts serve only officialized metrics",
         "passed": true
       },
       {
-        "check": "not_null:plan",
-        "passed": true,
-        "violations": 0
-      },
-      {
-        "check": "column_present:mrr",
+        "check": "dbt build and tests",
         "passed": true
       },
       {
-        "check": "not_null:mrr",
-        "passed": true,
-        "violations": 0
-      },
-      {
-        "check": "rule:mrr >= 0",
-        "passed": true,
-        "violations": 0
-      },
-      {
-        "check": "rule:user_id is not null",
-        "passed": true,
-        "violations": 0
+        "check": "source freshness within 6.0h",
+        "passed": true
       }
     ]
   },
+  "dbt": {
+    "nodes": 43,
+    "passed": 43,
+    "failed": 0,
+    "failed_nodes": [],
+    "elapsed_seconds": 2.16
+  },
+  "marts": {
+    "as_of": "2026-11-30",
+    "mrr": 605201.0,
+    "arr": 7262412.0,
+    "active_customers": 1542,
+    "arpu": 392.48,
+    "months_modelled": 14,
+    "cohorts_reported": 13,
+    "customer_days_modelled": 430773,
+    "latest_full_month_nrr": 0.9862
+  },
   "semantic_layer": {
-    "metrics_registered": 32
+    "metrics_registered": 19,
+    "by_status": {
+      "active": 14,
+      "proposed": 4,
+      "deprecated": 1
+    }
   },
   "overall_status": "HEALTHY"
 }

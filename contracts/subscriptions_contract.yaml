@@ -1,16 +1,24 @@
 dataset: subscriptions
-owner: product-analytics
+owner: data-eng
 freshness_sla_hours: 6
-schema:
-  - name: user_id
-    type: string
-    required: true
-  - name: plan
-    type: string
-    required: true
-  - name: mrr
-    type: float
-    required: true
+sources:
+  - name: customers
+    path: data/raw/customers.csv
+    schema:
+      - {name: customer_id, type: string, required: true}
+      - {name: signup_date, type: date, required: true}
+      - {name: region, type: string, required: true}
+      - {name: is_internal, type: boolean, required: true}
+  - name: subscription_events
+    path: data/raw/subscription_events.csv
+    schema:
+      - {name: event_id, type: string, required: true}
+      - {name: customer_id, type: string, required: true}
+      - {name: event_date, type: date, required: true}
+      - {name: event_type, type: string, required: true}
+      - {name: plan, type: string, required: true}
+      - {name: mrr_after, type: float, required: true}
 quality_rules:
-  - mrr >= 0
-  - user_id is not null
+  - mrr_after >= 0
+  - customer_id is not null
+  - event_type in (activate, upgrade, downgrade, cancel, reactivate)

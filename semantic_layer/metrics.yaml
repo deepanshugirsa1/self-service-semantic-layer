@@ -1,97 +1,275 @@
+# Metric registry. This file is the contract, not documentation.
+#
+# status: active     -> officialized. Must carry grain, aggregation, expression,
+#                       filters, null_handling, edge_cases, owner, version.
+#                       CI fails the build if any of those are missing.
+# status: proposed   -> not officialized. May be incomplete. A mart may NOT
+#                       reference it. CI fails if a proposed metric is surfaced.
+# status: deprecated -> must name `replaced_by`, so a dashboard that breaks has
+#                       somewhere to go.
+#
+# Changing grain, aggregation, expression or filters on an active metric changes
+# the number people have already reported. CI requires a version bump and a
+# changelog entry for that; changing description or owner is free.
+
+version: 2
+
+defaults:
+  timezone: UTC
+  excludes_internal_accounts: true
+
 metrics:
   - name: mrr
-    description: Monthly recurring revenue
-    owner: analytics
+    status: active
+    version: 2
+    owner: data-eng
+    description: Monthly recurring revenue from active paid subscriptions.
+    grain: date
+    aggregation: sum
+    expression: sum(active_mrr)
+    filters: [is_internal = false, status = 'active']
+    null_handling: no active subscriptions on a date yields 0, not null
+    edge_cases:
+      - A downgrade to 0 MRR is churn, not contraction. The customer leaves the
+        active set on the effective date and does not appear as 0 MRR.
+      - Mid-month plan changes are recognised on the effective date, not prorated.
+    changelog:
+      - v2 excluded internal accounts, which moved MRR down about 2 percent.
+      - v1 initial definition.
+
   - name: arr
-    description: Annual recurring revenue
-    owner: analytics
-  - name: active_users
-    description: Daily active users
-    owner: analytics
-  - name: new_users
-    description: New user signups
-    owner: analytics
-  - name: churn_rate
-    description: Subscription churn rate
-    owner: analytics
-  - name: retention_d7
-    description: Day-7 retention
-    owner: analytics
-  - name: retention_d30
-    description: Day-30 retention
-    owner: analytics
+    status: active
+    version: 1
+    owner: data-eng
+    description: Annualised recurring revenue, normalised MRR times twelve.
+    grain: date
+    aggregation: sum
+    expression: sum(active_mrr) * 12
+    filters: [is_internal = false, status = 'active']
+    null_handling: inherits mrr
+    edge_cases:
+      - This is normalised ARR, not contract value ARR. An annual contract paid
+        upfront is spread to monthly before annualising.
+    changelog:
+      - v1 initial definition.
+
+  - name: active_customers
+    status: active
+    version: 1
+    owner: data-eng
+    description: Customers holding at least one active paid subscription.
+    grain: date
+    aggregation: count_distinct
+    expression: count(distinct customer_id)
+    filters: [is_internal = false, status = 'active']
+    null_handling: zero customers yields 0
+    edge_cases:
+      - A customer with two subscriptions counts once.
+    changelog:
+      - v1 initial definition.
+
   - name: arpu
-    description: Average revenue per user
-    owner: analytics
-  - name: ltv
-    description: Customer lifetime value
-    owner: analytics
-  - name: cac
-    description: Customer acquisition cost
-    owner: analytics
-  - name: conversion_rate
-    description: Signup to paid conversion
-    owner: analytics
-  - name: support_tickets
-    description: Open support tickets
-    owner: analytics
-  - name: nps_score
-    description: Net promoter score
-    owner: analytics
-  - name: gross_margin
-    description: Gross margin percent
-    owner: analytics
-  - name: refund_rate
-    description: Payment refund rate
-    owner: analytics
-  - name: failed_payments
-    description: Failed payment count
-    owner: analytics
-  - name: avg_session_duration
-    description: Average session duration minutes
-    owner: analytics
-  - name: feature_adoption
-    description: Feature adoption rate
-    owner: analytics
+    status: active
+    version: 1
+    owner: data-eng
+    description: Average revenue per active paying customer.
+    grain: date
+    aggregation: ratio
+    expression: sum(active_mrr) / nullif(count(distinct customer_id), 0)
+    filters: [is_internal = false, status = 'active']
+    null_handling: >-
+      zero active customers yields null, never 0. A zero would average into
+      downstream reporting as a real value and drag the trend line down.
+    edge_cases:
+      - Never average a set of daily ARPU values. Re-aggregate as sum over sum.
+    changelog:
+      - v1 initial definition.
+
+  - name: new_mrr
+    status: active
+    version: 1
+    owner: data-eng
+    description: MRR added by customers who were not active the previous day.
+    grain: date
+    aggregation: sum
+    expression: sum(case when movement = 'new' then mrr_delta else 0 end)
+    filters: [is_internal = false]
+    null_handling: no movements yields 0
+    edge_cases:
+      - A returning customer is reactivation, not new. First-ever activation only.
+    changelog:
+      - v1 initial definition.
+
+  - name: expansion_mrr
+    status: active
+    version: 1
+    owner: data-eng
+    description: MRR increase from customers who were already active.
+    grain: date
+    aggregation: sum
+    expression: sum(case when movement = 'expansion' then mrr_delta else 0 end)
+    filters: [is_internal = false]
+    null_handling: no movements yields 0
+    edge_cases:
+      - Seat additions and plan upgrades are both expansion; they are not split.
+    changelog:
+      - v1 initial definition.
+
+  - name: contraction_mrr
+    status: active
+    version: 1
+    owner: data-eng
+    description: MRR decrease from customers who remain active.
+    grain: date
+    aggregation: sum
+    expression: sum(case when movement = 'contraction' then mrr_delta else 0 end)
+    filters: [is_internal = false]
+    null_handling: no movements yields 0
+    edge_cases:
+      - A decrease that takes MRR to 0 is churn, not contraction. This is the
+        single most common double count in a revenue waterfall.
+    changelog:
+      - v1 initial definition.
+
+  - name: churned_mrr
+    status: active
+    version: 1
+    owner: data-eng
+    description: MRR lost from customers who stopped being active.
+    grain: date
+    aggregation: sum
+    expression: sum(case when movement = 'churn' then mrr_delta else 0 end)
+    filters: [is_internal = false]
+    null_handling: no movements yields 0
+    edge_cases:
+      - Reported as a negative number so movements sum to the change in MRR.
+    changelog:
+      - v1 initial definition.
+
+  - name: reactivation_mrr
+    status: active
+    version: 1
+    owner: data-eng
+    description: MRR from customers returning after a gap in activity.
+    grain: date
+    aggregation: sum
+    expression: sum(case when movement = 'reactivation' then mrr_delta else 0 end)
+    filters: [is_internal = false]
+    null_handling: no movements yields 0
+    edge_cases:
+      - A gap of any length counts. There is no minimum dormancy window.
+    changelog:
+      - v1 initial definition.
+
+  - name: gross_mrr_churn_rate
+    status: active
+    version: 1
+    owner: data-eng
+    description: Churned MRR as a share of MRR at the start of the period.
+    grain: month
+    aggregation: ratio
+    expression: abs(sum(churned_mrr)) / nullif(sum(opening_mrr), 0)
+    filters: [is_internal = false]
+    null_handling: zero opening MRR yields null, not 0 and not infinity
+    edge_cases:
+      - Gross churn ignores expansion. Do not compare it to net retention.
+      - A month with no opening MRR is undefined, not healthy.
+    changelog:
+      - v1 initial definition.
+
+  - name: net_revenue_retention
+    status: active
+    version: 1
+    owner: data-eng
+    description: >-
+      Retained plus expanded MRR from the opening cohort, over opening MRR.
+      Measures the existing book only.
+    grain: month
+    aggregation: ratio
+    expression: >-
+      (sum(opening_mrr) + sum(expansion_mrr) + sum(contraction_mrr)
+       + sum(churned_mrr)) / nullif(sum(opening_mrr), 0)
+    filters: [is_internal = false]
+    null_handling: zero opening MRR yields null
+    edge_cases:
+      - New customers acquired during the period are excluded by construction.
+        Including them produces a number that cannot fall below 100 percent.
+      - Reactivations of customers outside the opening cohort are excluded.
+    changelog:
+      - v1 initial definition.
+
+  - name: logo_retention_d30
+    status: active
+    version: 1
+    owner: data-eng
+    description: Share of a signup cohort still active thirty days after signup.
+    grain: cohort_month
+    aggregation: ratio
+    expression: count_distinct(retained_customer_id) / nullif(count_distinct(cohort_customer_id), 0)
+    filters: [is_internal = false]
+    null_handling: an empty cohort yields null
+    edge_cases:
+      - A cohort younger than thirty days is excluded, not reported as low.
+        This is the survivorship trap in every retention chart.
+    changelog:
+      - v1 initial definition.
+
+  - name: plan_mix_share
+    status: active
+    version: 1
+    owner: data-eng
+    description: Share of active MRR contributed by each plan.
+    grain: date_plan
+    aggregation: ratio
+    expression: sum(active_mrr) / nullif(sum(sum(active_mrr)) over (partition by date_day), 0)
+    filters: [is_internal = false, status = 'active']
+    null_handling: zero total MRR on a date yields null
+    edge_cases:
+      - Shares are computed over the same filtered population as mrr, so they sum
+        to one. Mixing filters here is how plan mix stops adding up.
+    changelog:
+      - v1 initial definition.
+
   - name: upgrade_rate
-    description: Plan upgrade rate
+    status: active
+    version: 1
+    owner: data-eng
+    description: Share of active customers who increased plan value in a month.
+    grain: month
+    aggregation: ratio
+    expression: count_distinct(upgraded_customer_id) / nullif(count_distinct(active_customer_id), 0)
+    filters: [is_internal = false]
+    null_handling: zero active customers yields null
+    edge_cases:
+      - A customer who upgrades twice in a month counts once.
+    changelog:
+      - v1 initial definition.
+
+  # ---- not officialized -------------------------------------------------
+  - name: cac
+    status: proposed
     owner: analytics
-  - name: downgrade_rate
-    description: Plan downgrade rate
+    description: "Customer acquisition cost. Blocked: no spend source is modelled."
+
+  - name: ltv
+    status: proposed
     owner: analytics
-  - name: trial_conversion
-    description: Trial to paid conversion
+    description: "Lifetime value. Blocked: depends on cac and a margin assumption."
+
+  - name: nps_score
+    status: proposed
     owner: analytics
-  - name: email_open_rate
-    description: Email campaign open rate
+    description: "Net promoter score. Blocked: survey data is not in the warehouse."
+
+  - name: support_tickets
+    status: proposed
     owner: analytics
-  - name: push_click_rate
-    description: Push notification CTR
-    owner: analytics
-  - name: cart_abandonment
-    description: Cart abandonment rate
-    owner: analytics
-  - name: order_count
-    description: Total orders
-    owner: analytics
-  - name: avg_order_value
-    description: Average order value
-    owner: analytics
-  - name: inventory_turnover
-    description: Inventory turnover
-    owner: analytics
-  - name: shipping_sla
-    description: On-time shipping rate
-    owner: analytics
-  - name: return_rate
-    description: Product return rate
-    owner: analytics
-  - name: csat_score
-    description: Customer satisfaction score
-    owner: analytics
-  - name: pipeline_value
-    description: Sales pipeline value
-    owner: analytics
-  - name: win_rate
-    description: Sales win rate
-    owner: analytics
+    description: "Open support tickets. Blocked: no ticketing source is modelled."
+
+  - name: churn_rate
+    status: deprecated
+    owner: data-eng
+    replaced_by: gross_mrr_churn_rate
+    description: >-
+      Ambiguous. It was read as both logo churn and MRR churn by different teams,
+      which is why it was split.

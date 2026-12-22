@@ -4,4 +4,13 @@ semantic_layer:
     local:
       type: duckdb
       path: data/semantic.duckdb
-      threads: 1
+      threads: 4
+      schema: main
+
+    # Continuous integration. DBT_SCHEMA is set per pull request so two open
+    # PRs cannot build over each other's tables.
+    ci:
+      type: duckdb
+      path: data/semantic.duckdb
+      threads: 4
+      schema: "{{ env_var('DBT_SCHEMA', 'main') }}"
